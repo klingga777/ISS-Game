@@ -1,0 +1,2 @@
+# ISS Race uses only Python's standard library; nothing to install.
+# This file tells Railway the project is a Python app.
