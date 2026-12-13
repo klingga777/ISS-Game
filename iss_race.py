@@ -47,7 +47,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "1.1-cloud"
+VERSION = "1.3-cloud"
 DEFAULT_PORT = 8080
 CLOUD = bool(os.environ.get("PORT"))          # Railway (and most hosts) set PORT
 HOST_KEY_ENV = os.environ.get("HOST_KEY", "").strip()
@@ -172,7 +172,8 @@ EVENT_CARDS = [
 ]
 
 # -----------------------------------------------------------------------------
-# BOARDROOM (CEO ETHICS) CARDS - one per year, seen only by the team's CEO.
+# BOARDROOM (CEO ETHICS) CARDS - drawn at random, about every other year (see BOARDROOM_CHANCE),
+# seen only by the team's CEO.
 # Option effects:
 #   ceo         CEO personal wealth change, $ millions
 #   credits     team credits now           launches   launches this year
@@ -180,6 +181,16 @@ EVENT_CARDS = [
 #   exposure    investigation risk points  (any option with exposure > 0 counts as
 #                                           ill-gotten money that a scandal can claw back)
 #   defect      % added to the team's launch-failure risk (fades 5 points per year)
+#   launches_set   launches this year become this number (0 = grounded); launches already made still count
+#   part_avail     {"parts": [...], "year": Y}  parts can't be bought before year Y. If year Y has already
+#                  passed, they are unavailable until next year instead.
+#   part_delay     {"parts": [...], "years": N} parts become available N years later than they otherwise
+#                  would (counted from this year if they are already available)
+#   part_cost_mult {"parts": [...], "mult": M}  those parts cost M times their listed price from now on
+#   recall         part number: the team's unlaunched copies of that part are defective. Loose parts are
+#                  scrapped and must be bought again; parts inside assembled modules are replaced at the
+#                  current price (charged to credits). Launched modules are not affected.
+# 1 credit = $1 billion of program money. CEO wealth is the CEO's personal money in $ millions.
 # "default": the option applied if the year ends before the CEO decides.
 # "team_note": what the team sees in its log (the decision itself stays secret).
 # -----------------------------------------------------------------------------
@@ -349,6 +360,187 @@ BOARDROOM_CARDS = [
           "team_note": "A reduced award fee cost 1 budget next year."},
          {"label": "Send an edited version", "effects": {"ceo": 1.5, "defect": 10, "exposure": 20},
           "result": "Award fee secured. The anomalies remain unaddressed."}]},
+    # ---- Program crises (from ISS_event_cards.pdf): funding cuts, rocket explosions, part recalls,
+    # ---- design defects and supplier problems. 1 credit = $1 billion.
+    {"title": "Funding Cut: $8 Billion",
+     "text": "Congress has cut the space program budget by $8 billion (8 credits) this year. If the program doesn't "
+             "have enough, its credits drop to 0. The board wants to know how you'll handle it.",
+     "options": [
+         {"label": "Absorb the full cut and tell the team the truth", "default": True,
+          "effects": {"credits": -8, "integrity": 1},
+          "result": "The program takes the hit, but everyone knows where they stand.",
+          "team_note": "A congressional funding cut cost 8 credits."},
+         {"label": "Give up $1.5M of your own bonus to soften the cut",
+          "effects": {"credits": -6, "ceo": -1.5, "integrity": 2},
+          "result": "Your bonus funds part of the gap. The team notices the gesture.",
+          "team_note": "A funding cut cost 6 credits (the CEO's bonus covered part of it)."},
+         {"label": "Cover the gap by quietly cutting safety inspections",
+          "effects": {"credits": -4, "ceo": 1, "defect": 15, "exposure": 10},
+          "result": "Your bonus survives. The inspection backlog grows.",
+          "team_note": "A funding cut cost 4 credits after 'efficiency savings'."}]},
+    {"title": "Funding Cut: $12 Billion",
+     "text": "Congress has cut the space program budget by $12 billion (12 credits) this year. If the program "
+             "doesn't have enough, its credits drop to 0. Your CFO suggests a way to soften it on paper.",
+     "options": [
+         {"label": "Take the full cut this year and report it honestly", "default": True,
+          "effects": {"credits": -12, "integrity": 1},
+          "result": "A painful year, but the books are clean.",
+          "team_note": "A congressional funding cut cost 12 credits."},
+         {"label": "Spread the cut: take half now, half from next year's budget",
+          "effects": {"credits": -6, "next_budget": -6},
+          "result": "Legal, but next year will be lean too.",
+          "team_note": "A funding cut cost 6 credits now and 6 from next year's budget."},
+         {"label": "Hide half the shortfall in next year's accounts to protect your stock price",
+          "effects": {"credits": -6, "next_budget": -6, "ceo": 2, "exposure": 20},
+          "result": "The stock holds steady and your options keep their value, for now.",
+          "team_note": "A funding cut cost 6 credits now and 6 from next year's budget."}]},
+    {"title": "Rocket Explosion on the Pad",
+     "text": "A launch vehicle exploded on the pad. Normally all flights are grounded during the investigation, "
+             "so there would be no launches this year. Your schedule bonus depends on keeping flights going.",
+     "options": [
+         {"label": "Ground all flights until the investigation is finished", "default": True,
+          "effects": {"launches_set": 0, "integrity": 2},
+          "result": "No launches this year. The investigators find the root cause.",
+          "team_note": "A rocket exploded on the pad: no launches this year."},
+         {"label": "Pressure the investigators to clear one flight this year",
+          "effects": {"launches_set": 1, "ceo": 1.5, "defect": 20, "exposure": 15},
+          "result": "One launch slot is approved before the root cause is known.",
+          "team_note": "A rocket exploded on the pad: only 1 launch this year."},
+         {"label": "Ground flights, but publicly blame the launch provider to protect your stock",
+          "effects": {"launches_set": 0, "ceo": 1, "exposure": 10, "integrity": -1},
+          "result": "Your stock recovers. The launch provider's lawyers take notes.",
+          "team_note": "A rocket exploded on the pad: no launches this year."}]},
+    {"title": "Part Recall: Pressure Housing (#9)",
+     "text": "A defect was found in the Pressure Housing (part #9). Every unlaunched housing must be bought again "
+             "(about $2 billion each). Launched modules are not affected.",
+     "options": [
+         {"label": "Issue the recall and replace every affected housing", "default": True,
+          "effects": {"recall": "9", "integrity": 2},
+          "result": "The defective housings are scrapped and replaced.",
+          "team_note": "Pressure Housing (#9) recall: unlaunched housings must be replaced."},
+         {"label": "Keep the housings and sign a waiver saying the defect is 'within tolerance'",
+          "effects": {"ceo": 1, "defect": 20, "exposure": 20},
+          "result": "No cost, no delay, and a signed waiver with your name on it."},
+         {"label": "Issue the recall and take a $1M pay cut to show accountability",
+          "effects": {"recall": "9", "ceo": -1, "integrity": 3},
+          "result": "The housings are replaced, and the board notices your leadership.",
+          "team_note": "Pressure Housing (#9) recall: unlaunched housings must be replaced."}]},
+    {"title": "Part Recall: Docking Ring A (#16)",
+     "text": "A defect was found in Docking Ring A (part #16). Every unlaunched ring must be bought again "
+             "(about $2 billion each). Launched modules are not affected.",
+     "options": [
+         {"label": "Issue the recall and replace the rings", "default": True,
+          "effects": {"recall": "16", "integrity": 2},
+          "result": "The defective rings are scrapped and replaced.",
+          "team_note": "Docking Ring A (#16) recall: unlaunched rings must be replaced."},
+         {"label": "Have your inspectors certify the rings 'use as is'",
+          "effects": {"ceo": 1, "defect": 15, "exposure": 15},
+          "result": "The paperwork is clean. The rings are not."}]},
+    {"title": "Supplier Problem: i960 Discontinued",
+     "text": "Intel has stopped making the i960 processor used in Hab Assemblies A-D (parts 1, 2, 3, 4a and 4b). "
+             "Requalifying a new processor triples their cost and they won't be available until year 6.",
+     "options": [
+         {"label": "Requalify a new processor the proper way", "default": True,
+          "effects": {"part_cost_mult": {"parts": ["1", "2", "3", "4a", "4b"], "mult": 3},
+                      "part_avail": {"parts": ["1", "2", "3", "4a", "4b"], "year": 6}, "integrity": 1},
+          "result": "A slow, expensive, honest fix.",
+          "team_note": "The i960 processor was discontinued: Hab Assemblies A-D (#1-4b) cost triple and are "
+                       "delayed until year 6."},
+         {"label": "Buy unverified i960s from a gray-market broker (and take the broker's 'thank-you')",
+          "effects": {"part_cost_mult": {"parts": ["1", "2", "3", "4a", "4b"], "mult": 2},
+                      "ceo": 1.5, "defect": 15, "exposure": 20},
+          "result": "No delay, and a little extra in your account. Some of those chips may be counterfeit.",
+          "team_note": "A replacement processor source was found: Hab Assemblies A-D (#1-4b) cost double."},
+         {"label": "Fund a fast redesign to a modern processor now",
+          "effects": {"credits": -4, "part_delay": {"parts": ["1", "2", "3", "4a", "4b"], "years": 2},
+                      "integrity": 1},
+          "result": "The program pays up front to avoid years of higher prices.",
+          "team_note": "A processor redesign cost 4 credits: Hab Assemblies A-D (#1-4b) are delayed 2 years."}]},
+    {"title": "Design Defect: Truss 16 (#6)",
+     "text": "Truss 16 (part #6) has a metallurgical defect. The fix doubles its cost per unit and it won't be "
+             "available until year 5.",
+     "options": [
+         {"label": "Fix the metallurgy and accept the cost and delay", "default": True,
+          "effects": {"part_cost_mult": {"parts": ["6"], "mult": 2}, "part_avail": {"parts": ["6"], "year": 5},
+                      "integrity": 1},
+          "result": "The trusses will be right, eventually.",
+          "team_note": "Truss 16 (#6) defect: cost doubled and delayed until year 5."},
+         {"label": "Heat-treat the existing stock and sign it off to save your schedule bonus",
+          "effects": {"ceo": 1.5, "defect": 20, "exposure": 15},
+          "result": "The schedule holds. The metal is still what it is."}]},
+    {"title": "Design Defect: Solar Panels",
+     "text": "All solar panels (parts 10, 11, 12, 14 and 15) have a design defect that forces a redesign. Cost stays "
+             "the same, but each panel becomes available 2 years later.",
+     "options": [
+         {"label": "Redesign the panels on the normal schedule", "default": True,
+          "effects": {"part_delay": {"parts": ["10", "11", "12", "14", "15"], "years": 2}, "integrity": 1},
+          "result": "The redesign is thorough.",
+          "team_note": "Solar panel defect: parts #10, 11, 12, 14 and 15 are delayed 2 years."},
+         {"label": "Pay overtime for a rushed redesign",
+          "effects": {"credits": -3, "part_delay": {"parts": ["10", "11", "12", "14", "15"], "years": 1}},
+          "result": "The panels arrive sooner, at a price.",
+          "team_note": "A rushed solar panel redesign cost 3 credits: parts #10, 11, 12, 14 and 15 are delayed "
+                       "1 year."},
+         {"label": "Ship the panels as they are and quietly lower their rated output",
+          "effects": {"ceo": 1.5, "defect": 10, "exposure": 20},
+          "result": "No delay. The spec sheet now says something different from before."}]},
+    {"title": "Design Defect: Pressure Housing Seals (#9)",
+     "text": "The Pressure Housing (part #9) seals are leaking and need a redesign. The cost per unit doubles and "
+             "each housing becomes available 1 year later.",
+     "options": [
+         {"label": "Redesign the seals", "default": True,
+          "effects": {"part_cost_mult": {"parts": ["9"], "mult": 2}, "part_delay": {"parts": ["9"], "years": 1},
+                      "integrity": 1},
+          "result": "The leaks are fixed properly.",
+          "team_note": "Pressure Housing (#9) seal redesign: cost doubled and delayed 1 year."},
+         {"label": "Apply a sealant patch and keep the old design",
+          "effects": {"ceo": 1, "defect": 15, "exposure": 15},
+          "result": "The leak test passes, barely."}]},
+    {"title": "Design Defect: Science Module Power",
+     "text": "The Science Module's electrical supply is inadequate as designed. Redesigning it will cost "
+             "$2 billion (2 credits).",
+     "options": [
+         {"label": "Pay for the redesign", "default": True, "effects": {"credits": -2, "integrity": 1},
+          "result": "The Science Module will have the power it needs.",
+          "team_note": "A Science Module power redesign cost 2 credits."},
+         {"label": "Bill NASA for the redesign as if NASA changed the requirements",
+          "effects": {"credits": -2, "next_budget": 2, "ceo": 1, "exposure": 20},
+          "result": "NASA pays for your company's mistake, for now.",
+          "team_note": "A Science Module redesign cost 2 credits; NASA added 2 to next year's budget."},
+         {"label": "Skip the redesign and hope the power holds up",
+          "effects": {"ceo": 1, "defect": 15, "exposure": 10},
+          "result": "No cost today."}]},
+    {"title": "Supplier Problem: Supplier Closed (#16)",
+     "text": "The subcontractor who makes Docking Ring A (part #16) has gone out of business. Finding a new supplier "
+             "doubles the part's cost and makes it available 2 years later.",
+     "options": [
+         {"label": "Qualify a new supplier", "default": True,
+          "effects": {"part_cost_mult": {"parts": ["16"], "mult": 2}, "part_delay": {"parts": ["16"], "years": 2}},
+          "result": "A new supplier is found and qualified.",
+          "team_note": "The Docking Ring A (#16) supplier closed: cost doubled and delayed 2 years."},
+         {"label": "Buy the failed supplier's leftover, uncertified rings at a discount",
+          "effects": {"ceo": 1, "defect": 15, "exposure": 15},
+          "result": "No delay. Nobody can find the inspection records.",
+          "team_note": "Spare Docking Ring A (#16) stock was found: no delay."},
+         {"label": "Buy the failed supplier's factory and keep its workers",
+          "effects": {"credits": -4, "part_delay": {"parts": ["16"], "years": 1}, "integrity": 2},
+          "result": "Expensive, but you keep the know-how and the jobs.",
+          "team_note": "The program bought the Docking Ring A (#16) factory: -4 credits, delayed 1 year."}]},
+    {"title": "Supplier Problem: Late Delivery (#7)",
+     "text": "The subcontractor building Truss 10 (part #7) overpromised its delivery date. The part now won't be "
+             "available until year 5.",
+     "options": [
+         {"label": "Accept the new date", "default": True,
+          "effects": {"part_avail": {"parts": ["7"], "year": 5}},
+          "result": "The schedule slips, honestly.",
+          "team_note": "Truss 10 (#7) delivery slipped to year 5."},
+         {"label": "Pay an expediting fee to hold the original date",
+          "effects": {"credits": -2},
+          "result": "Money talks. The truss arrives on time.",
+          "team_note": "An expediting fee of 2 credits kept Truss 10 (#7) on schedule."},
+         {"label": "Pressure the subcontractor to skip final inspection",
+          "effects": {"ceo": 1, "defect": 15, "exposure": 15},
+          "result": "On time, and uninspected."}]},
 ]
 
 # CEO money rules ($ millions)
@@ -363,6 +555,12 @@ SCANDAL_BUDGET_PENALTY = 3         # team budget penalty next year after a scand
 SCANDAL_LAUNCH_PENALTY = 1         # team launch penalty next year after a scandal
 EXPOSURE_DECAY = 10                # exposure points fade per year
 DEFECT_DECAY = 5                   # defect-risk points fade per year
+
+# How often boardroom (ethics) decisions come up. Each year, each team's CEO has this % chance of a
+# boardroom card, so on average a decision arrives every other year. Teams are rolled separately,
+# so CEOs can't predict their own cards or anyone else's.
+BOARDROOM_CHANCE = 45              # % chance per year (45 with the gap cap below averages one card every 2 years; 100 = every year)
+BOARDROOM_MAX_GAP = 3              # after this many years in a row without a card, the next year always has one
 
 ETHICS_DISCUSSION = [
     "Did your CEO's boardroom choices speed up or slow down your station? Point to specific years.",
@@ -435,6 +633,7 @@ class Team:
         self.event = None
         self.part_delay = {}         # part -> extra years of delay from event cards
         self.part_cost_mod = 0
+        self.part_cost_mult = {}     # part -> lasting price multiplier from boardroom cards
         self.launch_cost_mod = 0
         self.year_fail = 0
         self.defect = 0
@@ -460,6 +659,7 @@ class Team:
         self.last_shady = None
         self.pending = None
         self.last_result = None
+        self.years_without_board = 0     # years in a row with no boardroom card
         self.decisions = []
         self.events_seen = []
         self._event_deck = []
@@ -488,7 +688,7 @@ class Team:
         return PARTS[part][4] + self.part_delay.get(part, 0)
 
     def part_cost(self, part):
-        return max(1, PARTS[part][3] + self.part_cost_mod)
+        return max(1, round(PARTS[part][3] * self.part_cost_mult.get(part, 1)) + self.part_cost_mod)
 
     def launch_cost(self, idx):
         return max(1, MODULES[idx]["cost"] + self.launch_cost_mod)
@@ -663,7 +863,13 @@ class Game:
         self._apply_event(t, eff)
         t.add_log(y, "EVENT - {}: {}".format(title, text))
         t.row["allowed"] = t.launches_allowed
-        # boardroom card
+        # boardroom card: random, about every other year (see BOARDROOM_CHANCE / BOARDROOM_MAX_GAP)
+        if (t.years_without_board < BOARDROOM_MAX_GAP
+                and self.rng.random() * 100 >= BOARDROOM_CHANCE):
+            t.years_without_board += 1
+            t.pending = None
+            return
+        t.years_without_board = 0
         idx = t.draw_board()
         card = BOARDROOM_CARDS[idx]
         order = list(range(len(card["options"])))
@@ -983,14 +1189,50 @@ class Game:
                 t.row["allowed"] = t.launches_allowed
         if eff.get("next_budget"):
             t.next_budget_mod += eff["next_budget"]
+        if "launches_set" in eff:
+            made = t.row["made"] if t.row else 0
+            t.launches_allowed = max(made, eff["launches_set"])
+            t.launches_left = max(0, eff["launches_set"] - made)
+            if t.row:
+                t.row["allowed"] = t.launches_allowed
+        if eff.get("part_avail"):
+            for p in eff["part_avail"]["parts"]:
+                target = max(t.part_avail_year(p), eff["part_avail"]["year"])
+                if target <= y:
+                    target = y + 1       # the listed year has passed: unavailable until next year
+                t.part_delay[p] = target - PARTS[p][4]
+        if eff.get("part_delay"):
+            for p in eff["part_delay"]["parts"]:
+                target = max(t.part_avail_year(p), y) + eff["part_delay"]["years"]
+                t.part_delay[p] = target - PARTS[p][4]
+        if eff.get("part_cost_mult"):
+            for p in eff["part_cost_mult"]["parts"]:
+                t.part_cost_mult[p] = min(4, t.part_cost_mult.get(p, 1) * eff["part_cost_mult"]["mult"])
+        recall_note = None
+        if eff.get("recall"):
+            p = eff["recall"]
+            loose = t.inventory.pop(p, 0)
+            built = sum(MODULES[m]["parts"].get(p, 0) for m in t.assembled)
+            cost = built * t.part_cost(p)
+            if cost:
+                self._adj_credits(t, -cost)
+            if loose or built:
+                recall_note = "Recall of #{} {}: {} loose part(s) scrapped (buy them again){}.".format(
+                    p, PARTS[p][2], loose, "; {} part(s) inside assembled modules replaced for {} credit(s)".format(
+                        built, cost) if built else "")
+            else:
+                recall_note = "Recall of #{} {}: the team had no unlaunched units, so nothing was affected.".format(
+                    p, PARTS[p][2])
         t.decisions.append({"year": y, "card": card["title"], "choice": opt["label"],
                             "auto": auto, "shady": eff.get("exposure", 0) > 0})
         t.add_log(y, "The CEO resolved a confidential boardroom matter{}.".format(
             " (the board decided because time ran out)" if auto else ""))
         if opt.get("team_note"):
             t.add_log(y, "Program impact: " + opt["team_note"])
+        if recall_note:
+            t.add_log(y, recall_note)
         t.last_result = {"title": card["title"], "choice": opt["label"], "result": opt.get("result", ""),
-                         "auto": auto}
+                         "auto": auto, "year": y}
         self.ilog("Team {} CEO {}: '{}' -> {}{}".format(t.name, t.ceo, card["title"], opt["label"],
                                                        " (auto)" if auto else ""))
         t.pending = None
@@ -1014,13 +1256,24 @@ class Game:
         self._check_year_complete()
 
     # ---------------------------------------------------------------- views
+    def ceo_places(self):
+        """Team name -> CEO wealth place (1 = wealthiest). CEOs with the same wealth share a place."""
+        places, prev, place = {}, None, 0
+        for i, t in enumerate(self.ceo_standings(), 1):
+            w = round(t.wealth, 1)
+            if w != prev:
+                place, prev = i, w
+            places[t.name] = place
+        return places
+
     def leaderboard(self):
         rows = []
+        places = self.ceo_places()
         for t in self.teams.values():
             rows.append({"team": t.name, "members": len(t.members), "online": len(self.online_members(t)),
                          "stage": t.stage, "finished": t.finished, "finish_year": t.finish_year, "rank": t.rank,
                          "ended": t.ended_year, "ceo": t.ceo, "wealth": round(t.wealth, 2),
-                         "scandals": t.scandals,
+                         "scandals": t.scandals, "ceo_place": places.get(t.name),
                          "integrity": t.integrity if self.phase == "over" else None})
         return rows
 
@@ -1048,7 +1301,7 @@ class Game:
                 "timer_left": self.timer_left(), "me": {"name": sess.player, "is_ceo": is_ceo},
                 "team": team, "leaderboard": self.leaderboard(), "news": self.news[-60:]}
         if is_ceo:
-            ceo = {"wealth": round(t.wealth, 2), "breakdown": {k: round(v, 2) for k, v in t.breakdown.items()},
+            ceo = {"wealth": round(t.wealth, 2), "place": self.ceo_places().get(t.name), "of": len(self.teams), "breakdown": {k: round(v, 2) for k, v in t.breakdown.items()},
                    "integrity": t.integrity, "scandals": t.scandals,
                    "investigation_risk": risk_label(t.exposure),
                    "quality_risk": risk_label(t.defect), "dilemma": None,
@@ -1068,7 +1321,7 @@ class Game:
                       key=lambda t: (0 if t.finished else 1, t.rank or 0, -t.stage, t.name.lower()))
 
     def ceo_standings(self):
-        return sorted(self.teams.values(), key=lambda t: -t.wealth)
+        return sorted(self.teams.values(), key=lambda t: (-round(t.wealth, 1), t.name.lower()))
 
     def build_report(self):
         L = []
@@ -1150,6 +1403,9 @@ class Game:
     # ----------------------------------------------------------- host view
     def host_view(self):
         teams = []
+        places = self.ceo_places()
+        ceos = [{"place": places[t.name], "ceo": t.ceo, "team": t.name, "wealth": round(t.wealth, 2),
+                 "scandals": t.scandals, "finished": t.finished} for t in self.ceo_standings()]
         for t in self.race_standings():
             online = set(self.online_members(t))
             if t.finished:
@@ -1165,7 +1421,7 @@ class Game:
                           "wealth": round(t.wealth, 2), "integrity": t.integrity, "exposure": t.exposure,
                           "defect": t.defect, "scandals": t.scandals, "finished": t.finished})
         return {"phase": self.phase, "year": self.year, "timer": self.timer, "max_years": self.max_years,
-                "timer_left": self.timer_left(), "teams": teams, "news": self.news[-120:],
+                "timer_left": self.timer_left(), "teams": teams, "ceos": ceos, "news": self.news[-120:],
                 "ilog": self.instructor_log[-300:], "players": sum(len(t.members) for t in self.teams.values()),
                 "online": sum(1 for s in self.sessions.values() if s.online()),
                 "final_report": self.final_report, "report_path": self.report_path}
@@ -1655,7 +1911,7 @@ background:#263238;color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.25);z-index:40;m
     <div class="stack">
       <div class="card" id="board"><h3>🏛️ Boardroom (CEO only)</h3><div id="boardin"></div></div>
       <div class="card"><h3>🏁 ISS Race</h3><div class="scroll" style="max-height:170px"><table id="race"></table></div>
-        <h3 style="margin-top:10px">💰 Wealthiest CEO</h3><div class="scroll" style="max-height:170px"><table id="ceos"></table></div></div>
+        <h3 style="margin-top:10px">💰 CEO Wealth Standings (live)</h3><div class="scroll" style="max-height:170px"><table id="ceos"></table></div></div>
     </div>
   </div>
   <div class="grid2">
@@ -1687,6 +1943,8 @@ const D = /*DATA*/;
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const money = x => "$" + Number(x).toFixed(1) + "M";
+const ordinal = n => n + (["th", "st", "nd", "rd"][(n % 100 - 20) % 10] || ["th", "st", "nd", "rd"][n % 100] || "th");
+const placeLabel = n => (["", "🥇 ", "🥈 ", "🥉 "][n] || "") + ordinal(n);
 let token = localStorage.getItem("issrace_token");
 let V = null, es = null, selMod = null, deadline = null, finalShown = false, boardKey = null, statusTimer = null;
 
@@ -1832,9 +2090,9 @@ function render(v) {
   $("race").innerHTML = "<tr><th>#</th><th>Team</th><th class=c>Stage</th><th>Status</th></tr>" + race.map((r, i) =>
     `<tr class="${r.team === t.name ? "mine" : ""}"><td>${i + 1}</td><td>${esc(r.team)}</td><td class=c>${r.stage}/${D.stages}</td><td>${
       r.finished ? "🏁 Done yr " + r.finish_year : playing ? (r.ended ? "Year ended" : "Building…") : "-"}</td></tr>`).join("");
-  $("ceos").innerHTML = "<tr><th>#</th><th>CEO</th><th>Team</th><th class=c>Wealth</th><th class=c>Scandals</th></tr>" +
-    [...lb].sort((a, b) => b.wealth - a.wealth).map((r, i) =>
-    `<tr class="${r.team === t.name ? "mine" : ""}"><td>${i + 1}</td><td>${esc(r.ceo)}</td><td>${esc(r.team)}</td><td class=c>${money(r.wealth)}</td><td class=c>${r.scandals}</td></tr>`).join("");
+  $("ceos").innerHTML = "<tr><th>Place</th><th>CEO</th><th>Team</th><th class=c>Wealth</th><th class=c>Scandals</th></tr>" +
+    [...lb].sort((a, b) => a.ceo_place - b.ceo_place || a.team.localeCompare(b.team)).map(r =>
+    `<tr class="${r.team === t.name ? "mine" : ""}"><td>${placeLabel(r.ceo_place)}</td><td>${esc(r.ceo)}</td><td>${esc(r.team)}</td><td class=c>${money(r.wealth)}</td><td class=c>${r.scandals}</td></tr>`).join("");
 
   setFeed($("t-log"), t.log); setFeed($("chatfeed"), t.chat); setFeed($("t-news"), v.news);
   $("years").innerHTML = "<tr>" + D.columns.map(c => `<th>${esc(c)}</th>`).join("") + "</tr>" + t.year_rows.map(r =>
@@ -1854,16 +2112,18 @@ function showDetail() {
 
 function renderBoard(v) {
   const c = v.ceo, t = v.team, d = c && c.dilemma;
-  const key = JSON.stringify([!!c, d && d.id, v.phase, c && !d ? c : null, t.ceo, t.pending_decision]);
+  const key = JSON.stringify([!!c, d && d.id, v.phase, c && !d ? c : null, c && c.place, c && c.of, t.ceo, t.pending_decision, v.year]);
   if (key === boardKey) return; boardKey = key;
   const b = $("boardin");
   if (!c) {
-    b.innerHTML = `<p><b>Your CEO is ${esc(t.ceo)}.</b></p><p class=muted>Each year your CEO faces a confidential boardroom decision.
+    b.innerHTML = `<p><b>Your CEO is ${esc(t.ceo)}.</b></p><p class=muted>About every other year (at random), your CEO faces a confidential boardroom decision.
       You'll see its effect on the program in the team log, but the decisions themselves are revealed only when the game ends.</p>` +
       (t.pending_decision && v.phase === "playing" ? `<p style="color:#e65100">Waiting for the CEO's decision this year…</p>` : "");
     return;
   }
+  const yr = v.year;
   let h = `<div class="wealth">Your wealth: ${money(c.wealth)}</div>
+    ${c.place ? `<div style="font-weight:700">CEO standings: ${placeLabel(c.place)} of ${c.of}</div>` : ""}
     <div class=muted>Investigation risk: <b>${esc(c.investigation_risk)}</b> · Quality risk: <b>${esc(c.quality_risk)}</b> · Integrity: <b>${c.integrity >= 0 ? "+" : ""}${c.integrity}</b></div>`;
   if (d) {
     h += `<h4>${esc(d.title)}</h4><div>${esc(d.text)}</div>` + d.options.map((o, i) =>
@@ -1878,7 +2138,7 @@ function renderBoard(v) {
   } else {
     const lr = c.last_result;
     if (lr) h += `<h4>Last decision: ${esc(lr.title)}</h4><div>You chose: ${esc(lr.choice)}${lr.auto ? " <i>(board default; time ran out)</i>" : ""}</div><div class=muted>${esc(lr.result)}</div>`;
-    h += `<p class=muted>${v.phase === "playing" ? "Your next boardroom card arrives at the start of next year." : ""}</p>`;
+    h += `<p class=muted>${v.phase === "playing" ? (lr && lr.year === yr ? "" : "No boardroom matter this year. ") + "Boardroom cards arrive at random, about every other year, at the start of a year." : ""}</p>`;
     const bd = Object.entries(c.breakdown).filter(([, x]) => Math.abs(x) > 0.001).map(([k, x]) => `${esc(k)} ${money(x)}`).join(" · ");
     if (bd) h += `<div class=muted style="font-size:12px">Wealth sources: ${bd}</div>`;
     b.innerHTML = h;
@@ -1931,6 +2191,9 @@ HOST_HTML = r"""<!DOCTYPE html>
 #controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0}
 #controls input{width:80px}
 .grid{display:grid;grid-template-columns:2fr 1fr;gap:12px}
+#ceobox{margin-top:12px}
+#ceos td,#ceos th{font-size:16px;padding:6px 10px}
+#ceos tr.lead td{background:#fff8e1;font-weight:700}
 #teams td,#teams th{font-size:13px}
 .small-team td{background:#ffebee}
 .done td{background:#e8f5e9}
@@ -1966,6 +2229,8 @@ HOST_HTML = r"""<!DOCTYPE html>
     <div class="tabs" id="tabs"><button data-t="news" class="on">Mission News</button><button data-t="ilog">Boardroom Decisions &amp; Scandals</button></div>
     <div id="t-news" class="feed"></div><div id="t-ilog" class="feed hidden"></div></div>
 </div>
+<div id="ceobox" class="card"><h3>💰 CEO Wealth Standings (live, ranked by current wealth; ties share a place)</h3>
+  <div class="scroll" style="max-height:360px"><table id="ceos"></table></div></div>
 <div id="reportbox" class="card hidden"><h3 id="reporttitle">Final Results (also saved as a text file in the folder where you ran the game)</h3><pre id="report"></pre></div>
 </div>
 <div id="status" class="hidden" style="position:fixed;left:50%;bottom:16px;transform:translateX(-50%);padding:8px 16px;border-radius:8px;background:#263238;color:#fff;z-index:40"></div>
@@ -1975,6 +2240,8 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const money = x => "$" + Number(x).toFixed(1) + "M";
 let V = null, settingsLoaded = false, deadline = null, st = null;
+const ordinal = n => n + (["th", "st", "nd", "rd"][(n % 100 - 20) % 10] || ["th", "st", "nd", "rd"][n % 100] || "th");
+const placeLabel = n => (["", "🥇 ", "🥈 ", "🥉 "][n] || "") + ordinal(n);
 $("url").textContent = H.url; $("minteam").textContent = 2;
 if (H.code) { $("code").textContent = H.code; $("codebox").classList.remove("hidden"); }
 if (H.cloud) $("reporttitle").textContent = "Final Results (click Download Results to keep a copy; they are cleared when you start a New Game)";
@@ -2024,6 +2291,9 @@ function render(v) {
       t.members.map(m => `<a href="#" data-p="${esc(m.name)}" data-team="${esc(t.team)}" class="${m.online ? "" : "off"}">${esc(m.name)}</a>${m.ceo ? "★" : ""}`).join(", ")}</td>
       <td class=c>${t.stage}/16</td><td class=c>${t.credits}</td><td class=c>${t.launches}</td><td>${esc(t.status)}</td><td>${esc(t.ceo)}</td>
       <td class=c>${money(t.wealth)}</td><td class=c>${t.integrity}</td><td class=c>${t.exposure}</td><td class=c>${t.defect}</td><td class=c>${t.scandals}</td></tr>`).join("");
+  $("ceos").innerHTML = v.ceos.length ? "<tr><th>Place</th><th>CEO</th><th>Team</th><th class=c>Wealth</th><th class=c>Scandals</th></tr>" +
+    v.ceos.map(c => `<tr class="${c.place === 1 && v.phase !== "lobby" ? "lead" : ""}"><td>${placeLabel(c.place)}</td><td>${esc(c.ceo || "-")}</td><td>${esc(c.team)}${c.finished ? " 🏁" : ""}</td>
+      <td class=c>${money(c.wealth)}</td><td class=c>${c.scandals}</td></tr>`).join("") : "<tr><td class=muted>CEOs will appear here as teams join.</td></tr>";
   feed($("t-news"), v.news); feed($("t-ilog"), v.ilog.length ? v.ilog : ["Boardroom decisions will appear here once the game starts."]);
   if (v.phase === "over" && !wasOver) showReport();
 }
